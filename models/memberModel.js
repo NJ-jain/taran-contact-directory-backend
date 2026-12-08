@@ -48,4 +48,7 @@ const memberSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
+// Speeds up the public directory query: approved members sorted by name
+memberSchema.index({ isApproved: 1, firstName: 1, lastName: 1 });
+
 module.exports = mongoose.model('Member', memberSchema);

@@ -84,7 +84,6 @@ async function sendSmsOtp(phoneNumber, otp, memberName = 'Member') {
   console.warn(`  - FAST2SMS_API_KEY=your_key_here (Get free testing credits at https://www.fast2sms.com)`);
   console.warn(`  - TWO_FACTOR_API_KEY=your_key_here`);
   console.warn(`  - TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER`);
-  console.warn(`For now, OTP is logged to server console: OTP = ${otp}\n`);
 
   return { success: false, provider: 'none', reason: 'No SMS gateway key configured in .env' };
 }

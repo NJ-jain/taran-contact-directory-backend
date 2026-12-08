@@ -10,7 +10,8 @@ const userRoutes = require('./routes/userRoutes');
 const adminRoutes = require('./routes/adminRoute.js');
 
 dotenv.config();
-connectDB();
+// Start connecting early (warm-up); each /api request also awaits the connection below
+connectDB().catch(() => {});
 
 const app = express();
 
@@ -143,6 +144,9 @@ app.get('/api/test', (req, res) => {
     timestamp: new Date().toISOString()
   });
 });
+
+// Every data route needs the database: wait for the (cached) connection first
+app.use(['/api/auth', '/api/user', '/api/members', '/api/admin'], connectDB.ensureConnected);
 
 // Application Routes
 app.use("/api/auth", authRoutes);

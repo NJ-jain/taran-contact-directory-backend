@@ -17,9 +17,9 @@ router.post('/verify-otp', authController.verifyOTP);
 // Send OTP route (for other purposes)
 router.post('/send-otp', authController.sendOTP);
 
-// Phone direct login route for community members (No OTP required)
-router.post('/phone/login', authController.phoneLogin);
-router.post('/phone/send-otp', authController.phoneLogin); // Backwards compatibility alias
-router.post('/phone/verify-otp', authController.phoneLogin); // Backwards compatibility alias
+// Phone login for approved community members (one-time code via WhatsApp/SMS)
+router.post('/phone/send-otp', authController.sendPhoneOTP);
+router.post('/phone/verify-otp', authController.verifyPhoneOTP);
+router.post('/phone/login', authController.phoneLogin); // Disabled (returns 410)
 
 module.exports = router;

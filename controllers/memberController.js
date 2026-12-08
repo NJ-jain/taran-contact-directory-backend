@@ -99,20 +99,17 @@ const memberController = {
   // Get all approved members
   getAllMembers: async (req, res) => {
     try {
-      if (mongoose.connection.readyState !== 1) {
-        return res.status(503).json({ 
-          success: false, 
-          message: 'Database temporarily unavailable' 
-        });
-      }
-
       const members = await Member.find({ isApproved: true })
+        .select('-__v')
         .populate({
           path: 'userId',
           select: 'email category banner aboutUs'
         })
-        .sort({ firstName: 1, lastName: 1 });
+        .sort({ firstName: 1, lastName: 1 })
+        .lean();
 
+      // Let Vercel's CDN serve the public list for 60s (refreshing in the background)
+      res.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
       res.status(200).json(members);
     } catch (error) {
       console.error('Error in getAllMembers:', error);
@@ -135,10 +132,12 @@ const memberController = {
       const member = await Member.findOne({ _id: memberId, isApproved: true })
         .populate({
           path: 'userId',
-          select: '-password',
+          // Whitelist only public profile fields. Never expose password, otp or reset tokens.
+          select: 'email category banner aboutUs familyHeadId membersArray',
           populate: {
             path: 'membersArray',
-            match: { _id: { $ne: memberId }, isApproved: true }
+            match: { _id: { $ne: memberId }, isApproved: true },
+            select: '-__v'
           }
         });
 
@@ -296,8 +295,10 @@ const memberController = {
         path: 'userId',
         select: 'email category banner aboutUs'
       })
-      .limit(50);
+      .limit(50)
+      .lean();
 
+      res.set('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
       res.status(200).json(searchResults);
     } catch (error) {
       console.error('Error searching members:', error);

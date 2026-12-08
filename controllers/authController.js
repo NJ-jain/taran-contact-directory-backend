@@ -4,8 +4,20 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { sendOTPEmail, sendWelcomeEmail } = require('../config/emailConfig');
+const PhoneOtp = require('../models/phoneOtpModel');
+const { sendWhatsAppOTP } = require('../utils/whatsappService');
+const { sendSmsOtp } = require('../utils/smsService');
 
 const JWT_EXPIRATION = '24h';
+const MAX_OTP_ATTEMPTS = 5;
+const isDevelopment = () => process.env.NODE_ENV === 'development';
+const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
+const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+const safeEqual = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
 
 const authController = {
   // Register a new user  
@@ -13,7 +25,7 @@ const authController = {
     try {
       const { email, password, category, aboutUs } = req.body;
 
-      if (!email || !password) {
+      if (!isNonEmptyString(email) || typeof password !== 'string' || !password) {
         return res.status(400).json({ success: false, message: 'Email and password are required' });
       }
 
@@ -32,8 +44,8 @@ const authController = {
       const newUser = new User({
         email: normalizedEmail,
         password: hashedPassword,
-        category: category || '',
-        aboutUs: aboutUs || '',
+        category: typeof category === 'string' ? category : '',
+        aboutUs: typeof aboutUs === 'string' ? aboutUs : '',
         membersArray: [],
       });
 
@@ -67,7 +79,7 @@ const authController = {
 
     } catch (error) {
       console.error('Registration error:', error);
-      res.status(500).json({ success: false, message: 'Error registering user', error: error.message });
+      res.status(500).json({ success: false, message: 'Error registering user' });
     }
   },
 
@@ -76,7 +88,7 @@ const authController = {
     try {
       const { email, password } = req.body;
 
-      if (!email || !password) {
+      if (!isNonEmptyString(email) || typeof password !== 'string' || !password) {
         return res.status(400).json({ success: false, message: 'Email and password are required' });
       }
 
@@ -106,7 +118,7 @@ const authController = {
 
     } catch (error) {
       console.error('Login error:', error);
-      res.status(500).json({ success: false, message: 'Error logging in', error: error.message });
+      res.status(500).json({ success: false, message: 'Error logging in' });
     }
   },
 
@@ -114,7 +126,7 @@ const authController = {
   forgotPassword: async (req, res) => {
     try {
       const { email } = req.body;
-      if (!email) {
+      if (!isNonEmptyString(email)) {
         return res.status(400).json({ success: false, message: 'Email is required' });
       }
 
@@ -134,6 +146,7 @@ const authController = {
 
       user.otp = otp;
       user.otpExpires = otpExpires;
+      user.otpAttempts = 0;
       await user.save();
 
       // Send real OTP email via Nodemailer
@@ -146,45 +159,34 @@ const authController = {
 
     } catch (error) {
       console.error('Forgot password error:', error);
-      const isAuthError = error.code === 'EAUTH' || (error.message && error.message.includes('invalid_grant'));
-      return res.status(500).json({ 
-        success: false, 
-        message: isAuthError 
-          ? 'Gmail authentication failed (invalid_grant). Please set a valid GOOGLE_APP_PASSWORD in backend/.env' 
-          : (error.message || 'Error sending OTP')
+      // Do not expose mail-provider details to the client
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to send the verification email right now. Please try again later.'
       });
     }
   },
 
-  // Send OTP (general purpose)
+  // Send OTP (general purpose). Response never reveals whether the email is registered.
   sendOTP: async (req, res) => {
     try {
       const { email } = req.body;
-      if (!email) {
+      if (!isNonEmptyString(email)) {
         return res.status(400).json({ success: false, message: 'Email is required' });
       }
 
+      const genericOk = { success: true, message: 'If an account exists with this email, an OTP has been sent.' };
       const normalizedEmail = email.toLowerCase().trim();
       const user = await User.findOne({ email: normalizedEmail });
       if (!user) {
-        return res.status(404).json({ success: false, message: 'User not found with this email address' });
+        return res.status(200).json(genericOk);
       }
 
-      // Generate cryptographically secure 6-digit OTP
       const otp = crypto.randomInt(100000, 1000000).toString();
-      const otpExpires = Date.now() + 10 * 60 * 1000; // 10 minutes
-
       user.otp = otp;
-      user.otpExpires = otpExpires;
+      user.otpExpires = Date.now() + 10 * 60 * 1000; // 10 minutes
+      user.otpAttempts = 0;
       await user.save();
-
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`\n======================================================`);
-        console.log(`[OTP GENERATED - DEV MODE]`);
-        console.log(`Email: ${normalizedEmail}`);
-        console.log(`OTP:   ${otp}`);
-        console.log(`======================================================\n`);
-      }
 
       let emailSent = false;
       try {
@@ -194,140 +196,168 @@ const authController = {
         console.error('OTP email dispatch failed:', err.message);
       }
 
-      if (!emailSent && process.env.NODE_ENV !== 'production') {
-        return res.status(200).json({
-          success: true,
-          message: 'OTP generated. Check terminal logs for dev OTP.',
-          devOtp: otp
-        });
+      // Only ever reveal the OTP when NODE_ENV is explicitly "development"
+      if (!emailSent && isDevelopment()) {
+        console.log(`[DEV] OTP for ${normalizedEmail}: ${otp}`);
+        return res.status(200).json({ ...genericOk, devOtp: otp });
       }
 
       if (!emailSent) {
-        return res.status(500).json({ 
-          success: false, 
-          message: 'Unable to deliver OTP email.' 
-        });
+        return res.status(500).json({ success: false, message: 'Unable to deliver OTP email.' });
       }
 
-      return res.status(200).json({
-        success: true,
-        message: 'OTP sent successfully. Please check your email.'
-      });
-
+      return res.status(200).json(genericOk);
     } catch (error) {
       console.error('Send OTP error:', error);
-      return res.status(500).json({ success: false, message: 'Error sending OTP', error: error.message });
+      return res.status(500).json({ success: false, message: 'Error sending OTP' });
     }
   },
 
-  // Verify OTP and reset password
+  // Verify OTP and reset password (max 5 wrong attempts per OTP)
   verifyOTP: async (req, res) => {
     try {
       const { email, otp, newPassword } = req.body;
 
-      if (!email || !otp) {
+      if (!isNonEmptyString(email) || !isNonEmptyString(String(otp ?? ''))) {
         return res.status(400).json({ success: false, message: 'Email and OTP are required' });
       }
 
+      const invalid = () => res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
       const normalizedEmail = email.toLowerCase().trim();
-      const user = await User.findOne({
-        email: normalizedEmail,
-        otp: otp.trim(),
-        otpExpires: { $gt: Date.now() }
-      });
+      const user = await User.findOne({ email: normalizedEmail });
 
-      if (!user) {
-        return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
+      if (!user || !user.otp || !user.otpExpires || user.otpExpires.getTime() < Date.now()) {
+        return invalid();
       }
 
-      // If newPassword is provided, reset the password
-      if (newPassword) {
-        if (newPassword.length < 8) {
-          return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long' });
-        }
-
-        const hashedPassword = await bcrypt.hash(newPassword, 12);
-        user.password = hashedPassword;
+      if ((user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
         user.otp = undefined;
         user.otpExpires = undefined;
         await user.save();
-
-        return res.status(200).json({
-          success: true,
-          message: 'OTP verified and password reset successfully'
-        });
-      } else {
-        // Just verify OTP without password reset
-        return res.status(200).json({
-          success: true,
-          message: 'OTP verified successfully. You can now reset your password.'
-        });
+        return res.status(429).json({ success: false, message: 'Too many incorrect attempts. Please request a new OTP.' });
       }
 
+      if (!safeEqual(String(otp).trim(), user.otp)) {
+        user.otpAttempts = (user.otpAttempts || 0) + 1;
+        await user.save();
+        return invalid();
+      }
+
+      if (newPassword !== undefined && newPassword !== null && newPassword !== '') {
+        if (typeof newPassword !== 'string' || newPassword.length < 8) {
+          return res.status(400).json({ success: false, message: 'New password must be at least 8 characters long' });
+        }
+
+        user.password = await bcrypt.hash(newPassword, 12);
+        user.otp = undefined;
+        user.otpExpires = undefined;
+        user.otpAttempts = 0;
+        await user.save();
+
+        return res.status(200).json({ success: true, message: 'OTP verified and password reset successfully' });
+      }
+
+      return res.status(200).json({ success: true, message: 'OTP verified successfully. You can now reset your password.' });
     } catch (error) {
       console.error('Verify OTP error:', error);
-      res.status(500).json({ success: false, message: 'Error verifying OTP', error: error.message });
+      res.status(500).json({ success: false, message: 'Error verifying OTP' });
     }
   },
 
-  // Direct Phone Login for verified directory members (No OTP required)
-  phoneLogin: async (req, res) => {
+  // Phone login step 1: send a one-time code to an approved member's phone (WhatsApp, then SMS)
+  sendPhoneOTP: async (req, res) => {
     try {
-      const { phoneNumber } = req.body;
-      if (!phoneNumber) {
-        return res.status(400).json({ 
-          success: false, 
-          message: 'Phone number is required' 
-        });
-      }
-
-      // Extract last 10 digits
-      const digitsOnly = phoneNumber.toString().replace(/\D/g, '');
-      const last10 = digitsOnly.slice(-10);
-
+      const last10 = String(req.body?.phoneNumber ?? '').replace(/\D/g, '').slice(-10);
       if (last10.length !== 10) {
-        return res.status(400).json({ 
-          success: false, 
-          message: 'Please provide a valid 10-digit phone number' 
-        });
+        return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit phone number' });
       }
 
-      // Check if phone number exists for an approved member in the directory
-      const member = await Member.findOne({
-        isApproved: true,
-        phoneNumber: { $regex: last10 + '$' }
-      }).populate({
-        path: 'userId',
-        select: '-password -otp -otpExpires -resetPasswordToken -resetPasswordExpires',
-        populate: { path: 'membersArray', model: 'Member' }
+      const genericOk = {
+        success: true,
+        message: 'If this number belongs to a verified member, a verification code has been sent.'
+      };
+
+      const member = await Member.findOne({ isApproved: true, phoneNumber: { $regex: last10 + '$' } });
+      if (!member) {
+        return res.status(200).json(genericOk);
+      }
+
+      const otp = crypto.randomInt(100000, 1000000).toString();
+      await PhoneOtp.deleteMany({ phoneNumber: last10 });
+      await PhoneOtp.create({
+        phoneNumber: last10,
+        otp: hashOtp(otp),
+        memberId: member._id,
+        userId: member.userId
       });
 
-      if (!member) {
-        return res.status(404).json({
-          success: false,
-          message: 'Phone number not registered in the directory. Only verified community members can access the contact directory.'
-        });
+      let delivered = (await sendWhatsAppOTP(last10, otp)).success;
+      if (!delivered) {
+        delivered = (await sendSmsOtp(last10, otp, member.firstName)).success;
       }
+
+      if (!delivered) {
+        if (isDevelopment()) {
+          console.log(`[DEV] Phone OTP for ${last10}: ${otp}`);
+          return res.status(200).json({ ...genericOk, devOtp: otp });
+        }
+        await PhoneOtp.deleteMany({ phoneNumber: last10 });
+        return res.status(503).json({ success: false, message: 'Unable to send a verification code right now. Please try again later.' });
+      }
+
+      return res.status(200).json(genericOk);
+    } catch (error) {
+      console.error('Send phone OTP error:', error);
+      return res.status(500).json({ success: false, message: 'Error sending verification code' });
+    }
+  },
+
+  // Phone login step 2: verify the code and issue a member session
+  verifyPhoneOTP: async (req, res) => {
+    try {
+      const last10 = String(req.body?.phoneNumber ?? '').replace(/\D/g, '').slice(-10);
+      const otp = String(req.body?.otp ?? '').trim();
+      if (last10.length !== 10 || !/^\d{6}$/.test(otp)) {
+        return res.status(400).json({ success: false, message: 'Phone number and 6-digit code are required' });
+      }
+
+      const invalid = () => res.status(400).json({ success: false, message: 'Invalid or expired verification code' });
+      const record = await PhoneOtp.findOne({ phoneNumber: last10 });
+      if (!record) return invalid();
+
+      if (record.attempts >= MAX_OTP_ATTEMPTS) {
+        await PhoneOtp.deleteOne({ _id: record._id });
+        return res.status(429).json({ success: false, message: 'Too many incorrect attempts. Please request a new code.' });
+      }
+
+      if (!safeEqual(hashOtp(otp), record.otp)) {
+        record.attempts += 1;
+        await record.save();
+        return invalid();
+      }
+
+      await PhoneOtp.deleteOne({ _id: record._id });
+
+      const member = await Member.findOne({ _id: record.memberId, isApproved: true }).populate({
+        path: 'userId',
+        select: '-password -otp -otpExpires -otpAttempts -resetPasswordToken -resetPasswordExpires',
+        populate: { path: 'membersArray', model: 'Member' }
+      });
+      if (!member) return invalid();
 
       if (!process.env.JWT_SECRET) {
         console.error('CRITICAL: JWT_SECRET environment variable is missing!');
         return res.status(500).json({ success: false, message: 'Server configuration error' });
       }
 
-      // Effective userId for compatibility with all existing user endpoints
       const effectiveUserId = member.userId ? (member.userId._id || member.userId).toString() : member._id.toString();
-
-      const tokenPayload = {
+      const token = jwt.sign({
         userId: effectiveUserId,
         memberId: member._id.toString(),
         phoneNumber: last10,
-        role: 'member',
-        name: `${member.firstName} ${member.lastName}`.trim()
-      };
+        role: 'member'
+      }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
-      const token = jwt.sign(tokenPayload, process.env.JWT_SECRET, { expiresIn: '7d' });
-
-      // Return session data compatible with frontend Redux store
       return res.status(200).json({
         success: true,
         message: 'Login successful',
@@ -345,30 +375,20 @@ const authController = {
           dob: member.dob,
           userId: member.userId?._id || member.userId
         },
-        user: member.userId || {
-          _id: effectiveUserId,
-          email: member.email || `${last10}@taran.community`,
-          membersArray: [member]
-        }
+        user: member.userId || { _id: effectiveUserId, membersArray: [member] }
       });
-
     } catch (error) {
-      console.error('Phone login error:', error);
-      return res.status(500).json({ 
-        success: false, 
-        message: 'Error logging in with phone number', 
-        error: error.message 
-      });
+      console.error('Verify phone OTP error:', error);
+      return res.status(500).json({ success: false, message: 'Error verifying code' });
     }
   },
 
-  // Backwards compatibility aliases
-  sendPhoneOTP: async (req, res) => {
-    return authController.phoneLogin(req, res);
-  },
-
-  verifyPhoneOTP: async (req, res) => {
-    return authController.phoneLogin(req, res);
+  // Old passwordless phone login. Disabled: knowing a phone number must not grant access.
+  phoneLogin: async (req, res) => {
+    return res.status(410).json({
+      success: false,
+      message: 'Phone login now requires a verification code. Use /api/auth/phone/send-otp then /api/auth/phone/verify-otp.'
+    });
   }
 };
 

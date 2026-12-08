@@ -12,8 +12,9 @@ const globalUserArraySchema = new mongoose.Schema({
 const GlobalUserArray = mongoose.model('GlobalUserArray', globalUserArraySchema);
 
 const adminSchema = new mongoose.Schema({
+  username: { type: String, trim: true },
   password: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   // userArray: [{
   //   type: mongoose.Schema.Types.ObjectId,
   //   ref: 'User', // Reference to User schema

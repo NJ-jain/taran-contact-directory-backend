@@ -3,12 +3,17 @@ const User = require('../models/userModel');
 const Admin = require('../models/adminModel');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 
 const adminController = {
   // Method to approve or revoke a member
   approveMember: async (req, res) => {
     try {
       const memberId = req.params.memberId;
+      if (!mongoose.Types.ObjectId.isValid(memberId)) {
+        return res.status(400).json({ success: false, message: 'Invalid member ID' });
+      }
       const member = await Member.findById(memberId);
       
       if (!member) {
@@ -32,49 +37,56 @@ const adminController = {
     }
   },
 
-  // Create a new admin with required secret key
+  // Create a new admin. Always requires ADMIN_REGISTRATION_SECRET; refuses if it is not configured.
   createAdmin: async (req, res) => {
     try {
       const { username, email, password, adminSecretKey } = req.body;
-      const keyProvided = adminSecretKey || req.headers['x-admin-secret-key'];
+      const keyProvided = String(adminSecretKey || req.headers['x-admin-secret-key'] || '');
 
-      // Protect admin creation with secret key
       const expectedSecret = process.env.ADMIN_REGISTRATION_SECRET;
-      if (expectedSecret && keyProvided !== expectedSecret) {
-        return res.status(403).json({ 
-          success: false, 
-          message: 'Unauthorized: Valid administrative registration secret is required' 
+      if (!expectedSecret) {
+        console.error('Admin registration attempted but ADMIN_REGISTRATION_SECRET is not configured');
+        return res.status(403).json({ success: false, message: 'Admin registration is disabled' });
+      }
+      const a = Buffer.from(keyProvided);
+      const b = Buffer.from(expectedSecret);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Unauthorized: Valid administrative registration secret is required'
         });
       }
 
-      if (!username || !email || !password) {
-        return res.status(400).json({ success: false, message: 'Username, email, and password are required' });
+      if (typeof email !== 'string' || typeof password !== 'string' || !email.trim()) {
+        return res.status(400).json({ success: false, message: 'Email and password are required' });
       }
 
       if (password.length < 8) {
         return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long' });
       }
 
-      const existingAdmin = await Admin.Admin.findOne({ email });
+      const normalizedEmail = email.toLowerCase().trim();
+      const existingAdmin = await Admin.Admin.findOne({ email: normalizedEmail });
       if (existingAdmin) {
         return res.status(400).json({ success: false, message: 'Admin with this email already exists' });
       }
 
       const hashedPassword = await bcrypt.hash(password, 12);
-      const newAdmin = new Admin.Admin({ username, email, password: hashedPassword });
+      const newAdmin = new Admin.Admin({
+        username: typeof username === 'string' ? username.trim() : undefined,
+        email: normalizedEmail,
+        password: hashedPassword
+      });
       await newAdmin.save();
 
-      res.status(201).json({ 
-        success: true, 
-        message: 'Admin created successfully', 
-        admin: {
-          id: newAdmin._id,
-          username: newAdmin.username,
-          email: newAdmin.email
-        }
+      res.status(201).json({
+        success: true,
+        message: 'Admin created successfully',
+        admin: { id: newAdmin._id, username: newAdmin.username, email: newAdmin.email }
       });
     } catch (error) {
-      res.status(500).json({ success: false, message: 'Error creating admin', error: error.message });
+      console.error('Error creating admin:', error);
+      res.status(500).json({ success: false, message: 'Error creating admin' });
     }
   },
 
@@ -82,16 +94,14 @@ const adminController = {
   adminLogin: async (req, res) => {
     try {
       const { email, password } = req.body;
-      if (!email || !password) {
+      if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
         return res.status(400).json({ success: false, message: 'Email and password are required' });
       }
 
-      const admin = await Admin.Admin.findOne({ email });
-      if (!admin) {
-        return res.status(404).json({ success: false, message: 'Admin not found' });
-      }
-      const isMatch = await bcrypt.compare(password, admin.password);
-      if (!isMatch) {
+      const admin = await Admin.Admin.findOne({ email: email.toLowerCase().trim() });
+      // Same response for unknown email and wrong password (prevents admin enumeration)
+      const isMatch = admin ? await bcrypt.compare(password, admin.password) : false;
+      if (!admin || !isMatch) {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
       }
 
@@ -118,51 +128,49 @@ const adminController = {
         }
       });
     } catch (error) {
-      res.status(500).json({ success: false, message: 'Error logging in admin', error: error.message });
+      console.error('Admin login error:', error);
+      res.status(500).json({ success: false, message: 'Error logging in admin' });
     }
   },
 
-  // Method to get all users for an admin with robust fallback
+  // Get every registered user with their members populated (admin needs to see all pending members)
   getAllUsersFromAdmin: async (req, res) => {
     try {
-      let users = [];
-      const globalUserArray = await Admin.GlobalUserArray.findOne()
-        .populate({
-          path: 'userArray',
-          model: 'User',
-          select: '-password',
-        });
+      const users = await User.find()
+        .select('email category aboutUs banner membersArray familyHeadId approvalRequested createdAt')
+        .populate({ path: 'membersArray', model: 'Member', select: '-__v' })
+        .sort({ createdAt: -1 })
+        .lean();
 
-      if (globalUserArray && globalUserArray.userArray && globalUserArray.userArray.length > 0) {
-        users = globalUserArray.userArray;
-      } else {
-        // Fallback directly to the User collection so data is never lost
-        users = await User.find().select('-password').sort({ createdAt: -1 });
-      }
+      // Users who clicked "Request approval" before the approvalRequested flag existed
+      const legacy = await Admin.GlobalUserArray.findOne().lean();
+      const legacyRequested = new Set((legacy?.userArray || []).map((id) => id.toString()));
 
-      res.status(200).json({ 
-        success: true, 
-        message: 'Users fetched successfully', 
-        totalUsers: users.length, 
-        userArray: users.map(user => ({
+      const userArray = users.map((user) => {
+        const members = (user.membersArray || []).filter(Boolean);
+        return {
           _id: user._id,
           email: user.email,
           category: user.category,
           aboutUs: user.aboutUs,
           banner: user.banner,
-          membersArray: user.membersArray,
           familyHeadId: user.familyHeadId,
-          createdAt: user.createdAt
-        }))
+          createdAt: user.createdAt,
+          approvalRequested: !!user.approvalRequested || legacyRequested.has(user._id.toString()),
+          membersArray: members.map((m) => m._id),
+          members
+        };
       });
 
+      res.status(200).json({
+        success: true,
+        message: 'Users fetched successfully',
+        totalUsers: userArray.length,
+        userArray
+      });
     } catch (error) {
       console.error('Error in getAllUsersFromAdmin:', error);
-      res.status(500).json({ 
-        success: false, 
-        message: 'Error fetching user array', 
-        error: error.message 
-      });
+      res.status(500).json({ success: false, message: 'Error fetching user array' });
     }
   },
 
@@ -170,7 +178,10 @@ const adminController = {
   getUserMembers: async (req, res) => {
     try {
       const userId = req.params.userId;
-      
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+        return res.status(400).json({ success: false, message: 'Invalid user ID' });
+      }
+
       const user = await User.findById(userId)
         .populate({
           path: 'membersArray',

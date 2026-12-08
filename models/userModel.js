@@ -39,6 +39,14 @@ const userSchema = new mongoose.Schema({
   otpExpires: {
     type: Date,
   },
+  otpAttempts: {
+    type: Number,
+    default: 0,
+  },
+  approvalRequested: {
+    type: Boolean,
+    default: false,
+  },
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', userSchema);

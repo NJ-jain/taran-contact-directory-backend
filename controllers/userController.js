@@ -21,7 +21,7 @@ exports.getUser = async (req, res) => {
     let user = null;
     if (req.userId) {
       user = await User.findById(req.userId)
-        .select('-password -otp -otpExpires -resetPasswordToken -resetPasswordExpires')
+        .select('-password -otp -otpExpires -otpAttempts -resetPasswordToken -resetPasswordExpires')
         .populate({ path: 'membersArray', model: 'Member' });
     }
 
@@ -79,7 +79,7 @@ exports.updateUser = [
         updates, 
         { new: true, runValidators: true }
       )
-      .select('-password -otp -otpExpires -resetPasswordToken -resetPasswordExpires')
+      .select('-password -otp -otpExpires -otpAttempts -resetPasswordToken -resetPasswordExpires')
       .populate({ path: 'membersArray', model: 'Member' });
 
       if (!updatedUser) {
@@ -99,16 +99,22 @@ exports.adminApproval = async (req, res) => {
   try {
     const userId = req.userId;
 
-    const globalUserArray = await Admin.GlobalUserArray.findOneAndUpdate(
+    const user = await User.findByIdAndUpdate(userId, { approvalRequested: true });
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    // Keep the legacy global list in sync for older admin clients
+    await Admin.GlobalUserArray.findOneAndUpdate(
       {},
       { $addToSet: { userArray: userId } },
-      { upsert: true, new: true }
+      { upsert: true }
     );
 
-    res.status(200).json({ 
-      success: true, 
-      message: 'Approval request submitted successfully', 
-      data: globalUserArray 
+    // Do not return the global list: it contains every user's ID
+    res.status(200).json({
+      success: true,
+      message: 'Approval request submitted successfully'
     });
   } catch (error) {
     console.error('Error in adminApproval:', error);
