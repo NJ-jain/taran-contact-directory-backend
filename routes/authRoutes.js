@@ -8,8 +8,12 @@ router.post('/register', authController.register);
 // Login route
 router.post('/login', authController.login);
 
-// Forgot password route (sends OTP)
+// Forgot password: emails a reset link and a 6-digit code
 router.post('/forgot-password', authController.forgotPassword);
+
+// Reset password from the emailed link
+router.post('/reset-password/check', authController.checkResetToken);
+router.post('/reset-password', authController.resetPasswordWithToken);
 
 // Verify OTP and reset password route
 router.post('/verify-otp', authController.verifyOTP);

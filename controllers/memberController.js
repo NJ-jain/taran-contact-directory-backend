@@ -3,6 +3,7 @@ const User = require('../models/userModel');
 const { uploadToImageKit, deleteFromImageKit } = require('../utils/imageKit');
 const multer = require('multer');
 const mongoose = require('mongoose');
+const { memberError } = require('../utils/validators');
 
 // Configure multer to store files in memory with size limit (5MB)
 const upload = multer({ 
@@ -32,8 +33,9 @@ const memberController = {
           dob
         } = req.body;
 
-        if (!firstName || !lastName) {
-          return res.status(400).json({ success: false, field: !firstName ? 'firstName' : 'lastName', message: 'First name and last name are required' });
+        const invalid = memberError(req.body);
+        if (invalid) {
+          return res.status(400).json({ success: false, code: 'VALIDATION', ...invalid });
         }
 
         const isFamilyHead = familyHead === 'true' || familyHead === true;
@@ -167,6 +169,11 @@ const memberController = {
         const { memberId } = req.params;
         if (!mongoose.Types.ObjectId.isValid(memberId)) {
           return res.status(400).json({ success: false, message: 'Invalid member ID' });
+        }
+
+        const invalid = memberError(req.body, { partial: true });
+        if (invalid) {
+          return res.status(400).json({ success: false, code: 'VALIDATION', ...invalid });
         }
 
         const updates = {};

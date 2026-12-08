@@ -2,6 +2,7 @@ const User = require('../models/userModel.js');
 const multer = require('multer');
 const { uploadToImageKit } = require('../utils/imageKit');
 const Admin = require('../models/adminModel.js');
+const { LIMITS } = require('../utils/validators');
 
 // Configure multer to store files in memory (max 5MB)
 const upload = multer({ 
@@ -58,8 +59,17 @@ exports.updateUser = [
 
       for (const field of allowedFields) {
         if (req.body[field] !== undefined) {
-          updates[field] = req.body[field];
+          if (typeof req.body[field] !== 'string') {
+            return res.status(400).json({ success: false, field, message: `${field} must be text` });
+          }
+          updates[field] = req.body[field].trim();
         }
+      }
+      if (updates.aboutUs !== undefined && updates.aboutUs.length > LIMITS.aboutMax) {
+        return res.status(400).json({ success: false, field: 'aboutUs', message: `About us must be at most ${LIMITS.aboutMax} characters` });
+      }
+      if (updates.category !== undefined && !/^[a-z0-9_]{0,40}$/.test(updates.category)) {
+        return res.status(400).json({ success: false, field: 'category', message: 'Please choose an area from the list' });
       }
 
       // Handle banner upload if present

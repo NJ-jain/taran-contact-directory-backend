@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { publicAdmin } = require('../utils/adminToken');
 
-const EMAIL_RE = /^[^s@]+@[^s@]+.[^s@]+$/;
+const { isValidEmail, passwordError } = require('../utils/validators');
 const MIN_ADMIN_PASSWORD = 10;
 
 const adminController = {
@@ -205,15 +205,19 @@ const adminController = {
   addAdmin: async (req, res) => {
     try {
       const { email, password, username } = req.body || {};
-      if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
-        return res.status(400).json({ success: false, message: 'A valid email is required' });
+      if (!isValidEmail(email)) {
+        return res.status(400).json({ success: false, field: 'email', message: 'A valid email is required' });
       }
       if (typeof password !== 'string' || password.length < MIN_ADMIN_PASSWORD) {
-        return res.status(400).json({ success: false, message: `Password must be at least ${MIN_ADMIN_PASSWORD} characters` });
+        return res.status(400).json({ success: false, field: 'password', message: `Password must be at least ${MIN_ADMIN_PASSWORD} characters` });
+      }
+      const pwError = passwordError(password);
+      if (pwError) {
+        return res.status(400).json({ success: false, field: 'password', message: pwError });
       }
       const normalizedEmail = email.toLowerCase().trim();
       if (await Admin.Admin.exists({ email: normalizedEmail })) {
-        return res.status(400).json({ success: false, message: 'An admin with this email already exists' });
+        return res.status(400).json({ success: false, field: 'email', code: 'EMAIL_EXISTS', message: 'An admin with this email already exists' });
       }
       const creator = await Admin.Admin.findById(req.adminId).lean();
       const admin = await Admin.Admin.create({
