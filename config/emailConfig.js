@@ -128,32 +128,24 @@ const layout = ({ preheader, titleEn, titleHi, bodyEn, bodyHi, button, after = '
 </body></html>`;
 
 /**
- * Password reset email: a one-click link to the reset page, plus a 6-digit code
- * for anyone who prefers to type it on the "enter code" screen. Both expire together.
+ * Password reset email: one button that opens the reset page, where the user
+ * picks a new password. The link works once and expires after `minutes`.
  */
-const sendPasswordResetEmail = async (email, { token, code, minutes }) => {
+const sendPasswordResetEmail = async (email, { token, minutes }) => {
   const resetUrl = `${appUrl()}/reset-password?token=${encodeURIComponent(token)}`;
-  const codeBlock = `<tr><td style="padding:16px 28px 4px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BRAND.greenSoft};border-radius:12px;">
-      <tr><td align="center" style="padding:16px;">
-        <div style="font-size:13px;color:#3e4c47;">Or enter this code on the reset screen &nbsp;/&nbsp; या रीसेट स्क्रीन पर यह कोड लिखें</div>
-        <div style="font-size:30px;letter-spacing:8px;font-weight:700;color:${BRAND.greenDark};margin-top:6px;font-family:Consolas,Menlo,monospace;">${code}</div>
-      </td></tr>
-    </table>
-  </td></tr>
-  <tr><td style="padding:12px 28px 4px;font-size:12px;line-height:1.6;color:#6b7a74;">
+  const linkFallback = `<tr><td style="padding:12px 28px 4px;font-size:12px;line-height:1.6;color:#6b7a74;">
     Button not working? Copy this link into your browser / बटन काम न करे तो यह लिंक ब्राउज़र में खोलें:<br>
     <a href="${resetUrl}" style="color:${BRAND.green};word-break:break-all;">${resetUrl}</a>
   </td></tr>`;
 
   const html = layout({
-    preheader: `Reset your Taran Directory password. Link and code expire in ${minutes} minutes.`,
+    preheader: `Reset your Taran Directory password. The link expires in ${minutes} minutes.`,
     titleEn: 'Reset your password',
     titleHi: 'अपना पासवर्ड बदलें',
     bodyEn: `We received a request to reset the password for <strong>${email}</strong>. Click the button below to choose a new password. This link expires in <strong>${minutes} minutes</strong> and can be used once.`,
     bodyHi: `हमें <strong>${email}</strong> के पासवर्ड को बदलने का अनुरोध मिला है। नया पासवर्ड बनाने के लिए नीचे दिए बटन पर क्लिक करें। यह लिंक <strong>${minutes} मिनट</strong> में समाप्त हो जाएगा और केवल एक बार काम करेगा।`,
     button: { href: resetUrl, label: 'Set new password / नया पासवर्ड बनाएँ' },
-    after: codeBlock,
+    after: linkFallback,
   });
 
   const text = [
@@ -162,26 +154,11 @@ const sendPasswordResetEmail = async (email, { token, code, minutes }) => {
     `Open this link to choose a new password (expires in ${minutes} minutes):`,
     resetUrl,
     '',
-    `Or enter this code on the reset screen: ${code}`,
-    '',
     'If you did not ask for this, ignore this email.',
     'यदि आपने यह अनुरोध नहीं किया है, तो इस ईमेल को अनदेखा करें।',
   ].join('\n');
 
   return sendEmail(email, 'Reset your password / पासवर्ड बदलें – Taran Directory', html, text);
-};
-
-// One-time code email (general purpose).
-const sendOTPEmail = async (email, otp) => {
-  const html = layout({
-    preheader: `Your Taran Directory code is ${otp}`,
-    titleEn: 'Your verification code',
-    titleHi: 'आपका सत्यापन कोड',
-    bodyEn: 'Use this code to continue. It expires in 10 minutes.',
-    bodyHi: 'आगे बढ़ने के लिए यह कोड उपयोग करें। यह 10 मिनट में समाप्त हो जाएगा।',
-    after: `<tr><td align="center" style="padding:12px 28px;"><div style="font-size:30px;letter-spacing:8px;font-weight:700;color:${BRAND.greenDark};font-family:Consolas,Menlo,monospace;">${otp}</div></td></tr>`,
-  });
-  return sendEmail(email, 'Your verification code / सत्यापन कोड – Taran Directory', html, `Your code: ${otp}`);
 };
 
 // Welcome email (never contains the password).
@@ -200,7 +177,6 @@ const sendWelcomeEmail = async (email) => {
 module.exports = {
   sendEmail,
   sendPasswordResetEmail,
-  sendOTPEmail,
   sendWelcomeEmail,
   createTransporter,
   getGmailAccessToken,

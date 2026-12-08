@@ -59,8 +59,6 @@ const dobError = (v) => {
   return null;
 };
 
-const isValidOtp = (v) => /^\d{6}$/.test(String(v ?? '').trim());
-
 /**
  * Validates a member form. `partial` = update: only fields that were sent are checked.
  * Returns { field, message } for the first problem, or null.
@@ -93,7 +91,6 @@ module.exports = {
   LIMITS,
   isValidEmail,
   isValidPhone,
-  isValidOtp,
   nameError,
   passwordError,
   dobError,
