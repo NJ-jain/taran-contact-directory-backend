@@ -33,7 +33,7 @@ const memberController = {
         } = req.body;
 
         if (!firstName || !lastName) {
-          return res.status(400).json({ success: false, message: 'First name and last name are required' });
+          return res.status(400).json({ success: false, field: !firstName ? 'firstName' : 'lastName', message: 'First name and last name are required' });
         }
 
         const isFamilyHead = familyHead === 'true' || familyHead === true;
@@ -43,7 +43,7 @@ const memberController = {
         if (normalizedEmail) {
           const emailExists = await Member.exists({ email: normalizedEmail });
           if (emailExists) {
-            return res.status(400).json({ success: false, message: 'A member with this email already exists' });
+            return res.status(400).json({ success: false, field: 'email', code: 'EMAIL_EXISTS', message: 'A member with this email already exists' });
           }
         }
 
@@ -186,6 +186,14 @@ const memberController = {
         const existingMember = await Member.findOne({ _id: memberId, userId: req.userId });
         if (!existingMember) {
           return res.status(404).json({ success: false, message: 'Member not found or unauthorized' });
+        }
+
+        // Another member already using this email?
+        if (updates.email && updates.email !== existingMember.email) {
+          const emailTaken = await Member.exists({ email: updates.email, _id: { $ne: memberId } });
+          if (emailTaken) {
+            return res.status(400).json({ success: false, field: 'email', code: 'EMAIL_EXISTS', message: 'A member with this email already exists' });
+          }
         }
 
         // Handle image upload

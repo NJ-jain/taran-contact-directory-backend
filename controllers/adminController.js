@@ -5,6 +5,10 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const { publicAdmin } = require('../utils/adminToken');
+
+const EMAIL_RE = /^[^s@]+@[^s@]+.[^s@]+$/;
+const MIN_ADMIN_PASSWORD = 10;
 
 const adminController = {
   // Method to approve or revoke a member
@@ -171,6 +175,78 @@ const adminController = {
     } catch (error) {
       console.error('Error in getAllUsersFromAdmin:', error);
       res.status(500).json({ success: false, message: 'Error fetching user array' });
+    }
+  },
+
+// ---- Role management: admins managing other admins (all routes behind adminAuth) ----
+
+  // The signed-in admin
+  getMe: async (req, res) => {
+    try {
+      const admin = await Admin.Admin.findById(req.adminId).lean();
+      if (!admin) return res.status(404).json({ success: false, message: 'Admin not found' });
+      res.status(200).json({ success: true, admin: publicAdmin(admin) });
+    } catch (error) {
+      console.error('getMe error:', error);
+      res.status(500).json({ success: false, message: 'Error fetching admin' });
+    }
+  },
+
+  listAdmins: async (req, res) => {
+    try {
+      const admins = await Admin.Admin.find({}, { password: 0 }).sort({ _id: 1 }).lean();
+      res.status(200).json({ success: true, admins: admins.map(publicAdmin) });
+    } catch (error) {
+      console.error('listAdmins error:', error);
+      res.status(500).json({ success: false, message: 'Error fetching admins' });
+    }
+  },
+
+  addAdmin: async (req, res) => {
+    try {
+      const { email, password, username } = req.body || {};
+      if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+        return res.status(400).json({ success: false, message: 'A valid email is required' });
+      }
+      if (typeof password !== 'string' || password.length < MIN_ADMIN_PASSWORD) {
+        return res.status(400).json({ success: false, message: `Password must be at least ${MIN_ADMIN_PASSWORD} characters` });
+      }
+      const normalizedEmail = email.toLowerCase().trim();
+      if (await Admin.Admin.exists({ email: normalizedEmail })) {
+        return res.status(400).json({ success: false, message: 'An admin with this email already exists' });
+      }
+      const creator = await Admin.Admin.findById(req.adminId).lean();
+      const admin = await Admin.Admin.create({
+        email: normalizedEmail,
+        username: typeof username === 'string' ? username.trim().slice(0, 80) : '',
+        password: await bcrypt.hash(password, 12),
+        createdBy: creator?.email,
+      });
+      res.status(201).json({ success: true, message: 'Admin added', admin: publicAdmin(admin.toObject()) });
+    } catch (error) {
+      console.error('addAdmin error:', error);
+      res.status(500).json({ success: false, message: 'Error adding admin' });
+    }
+  },
+
+  removeAdmin: async (req, res) => {
+    try {
+      const { adminId } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(adminId)) {
+        return res.status(400).json({ success: false, message: 'Invalid admin ID' });
+      }
+      if (String(adminId) === String(req.adminId)) {
+        return res.status(400).json({ success: false, message: 'You cannot remove your own admin access' });
+      }
+      if ((await Admin.Admin.countDocuments()) <= 1) {
+        return res.status(400).json({ success: false, message: 'At least one admin must remain' });
+      }
+      const removed = await Admin.Admin.findByIdAndDelete(adminId);
+      if (!removed) return res.status(404).json({ success: false, message: 'Admin not found' });
+      res.status(200).json({ success: true, message: 'Admin removed' });
+    } catch (error) {
+      console.error('removeAdmin error:', error);
+      res.status(500).json({ success: false, message: 'Error removing admin' });
     }
   },
 

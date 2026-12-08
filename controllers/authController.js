@@ -5,6 +5,8 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { sendOTPEmail, sendWelcomeEmail } = require('../config/emailConfig');
 const PhoneOtp = require('../models/phoneOtpModel');
+const { Admin } = require('../models/adminModel');
+const { signAdminToken, publicAdmin } = require('../utils/adminToken');
 const { sendWhatsAppOTP } = require('../utils/whatsappService');
 const { sendSmsOtp } = require('../utils/smsService');
 
@@ -93,6 +95,23 @@ const authController = {
       }
 
       const normalizedEmail = email.toLowerCase().trim();
+
+      // One sign-in for everyone: admins are checked first, then family accounts.
+      const admin = await Admin.findOne({ email: normalizedEmail });
+      if (admin && (await bcrypt.compare(password, admin.password))) {
+        const adminToken = signAdminToken(admin);
+        if (!adminToken) {
+          return res.status(500).json({ success: false, message: 'Server configuration error' });
+        }
+        return res.status(200).json({
+          success: true,
+          message: 'Login successful',
+          role: 'admin',
+          token: adminToken,
+          admin: publicAdmin(admin)
+        });
+      }
+
       const user = await User.findOne({ email: normalizedEmail });
       if (!user || !(await bcrypt.compare(password, user.password))) {
         return res.status(401).json({ success: false, message: 'Invalid email or password' });
@@ -108,6 +127,7 @@ const authController = {
       res.status(200).json({
         success: true,
         message: 'Login successful',
+        role: 'user',
         token,
         user: {
           id: user._id,

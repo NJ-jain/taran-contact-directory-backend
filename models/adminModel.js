@@ -15,11 +15,12 @@ const adminSchema = new mongoose.Schema({
   username: { type: String, trim: true },
   password: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  createdBy: { type: String, trim: true }, // email of the admin who added this one
   // userArray: [{
   //   type: mongoose.Schema.Types.ObjectId,
   //   ref: 'User', // Reference to User schema
   // }],
-});
+}, { timestamps: true });
 
 const Admin = mongoose.model('Admin', adminSchema);
 
