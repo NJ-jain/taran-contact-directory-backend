@@ -110,8 +110,8 @@ const memberController = {
         .sort({ firstName: 1, lastName: 1 })
         .lean();
 
-      // Let Vercel's CDN serve the public list for 60s (refreshing in the background)
-      res.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+      // Signed-in data: never let a CDN or shared cache keep a copy
+      res.set('Cache-Control', 'private, no-store');
       res.status(200).json(members);
     } catch (error) {
       console.error('Error in getAllMembers:', error);
@@ -313,7 +313,7 @@ const memberController = {
       .limit(50)
       .lean();
 
-      res.set('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
+      res.set('Cache-Control', 'private, no-store');
       res.status(200).json(searchResults);
     } catch (error) {
       console.error('Error searching members:', error);
